@@ -22,6 +22,7 @@ import { DeleteDocumentUseCase } from './application/use-cases/delete-document.u
 import { GetDocumentUseCase } from './application/use-cases/get-document.use-case';
 import { ListDocumentsUseCase } from './application/use-cases/list-documents.use-case';
 import { ProcessDocumentUseCase } from './application/use-cases/process-document.use-case';
+import { UpdateClassificationUseCase } from './application/use-cases/update-classification.use-case';
 import { UploadDocumentUseCase } from './application/use-cases/upload-document.use-case';
 import { SynchronousDocumentProcessingWorkflow } from './application/workflows/synchronous-document-processing.workflow';
 import { FileTypePackageDetector } from './infrastructure/file-type/file-type-package-detector';
@@ -182,6 +183,12 @@ const BYTES_PER_MEGABYTE = 1024 * 1024;
       provide: ListDocumentsUseCase,
       useFactory: (documentRepository: DocumentRepository) =>
         new ListDocumentsUseCase(documentRepository),
+      inject: [DOCUMENT_REPOSITORY],
+    },
+    {
+      provide: UpdateClassificationUseCase,
+      useFactory: (documentRepository: DocumentRepository) =>
+        new UpdateClassificationUseCase(documentRepository),
       inject: [DOCUMENT_REPOSITORY],
     },
     {

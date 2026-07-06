@@ -33,6 +33,7 @@ describe('DeleteDocumentUseCase', () => {
       hardDelete,
       listForUser: jest.fn(),
       softDeleteForUser,
+      updateClassificationForUser: jest.fn(),
     };
     const deleteObject: jest.MockedFunction<FileStorage['delete']> = jest.fn(
       () => {

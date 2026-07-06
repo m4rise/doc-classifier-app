@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { DocumentStatus, Prisma } from '../../../generated/prisma';
 import { PrismaService } from '../../../shared/infrastructure/database/prisma.service';
+import type { DocumentClassification } from '../../domain/document-classification';
 import {
   CompletedProcessingResult,
   DocumentDetail,
@@ -172,6 +173,42 @@ export class PrismaDocumentRepository extends DocumentRepository {
     });
 
     return document ? mapDocumentDetail(document) : null;
+  }
+
+  updateClassificationForUser(
+    documentId: string,
+    userId: string,
+    classification: DocumentClassification,
+  ): Promise<DocumentDetails | null> {
+    return this.prisma.$transaction(async (transaction) => {
+      const update = await transaction.processingResult.updateMany({
+        where: {
+          documentId,
+          document: {
+            userId,
+            status: DocumentStatus.DONE,
+            deletedAt: null,
+          },
+        },
+        data: { classification },
+      });
+
+      if (update.count !== 1) {
+        return null;
+      }
+
+      const document = await transaction.document.findFirstOrThrow({
+        where: {
+          id: documentId,
+          userId,
+          status: DocumentStatus.DONE,
+          deletedAt: null,
+        },
+        select: documentDetailsSelection,
+      });
+
+      return mapDocumentDetails(document);
+    });
   }
 
   softDeleteForUser(
