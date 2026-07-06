@@ -28,6 +28,8 @@ Load context in this order:
 
 Do not block on stale local `status: backlog`, `DC-sprint-status.yaml`, or frontmatter if GitHub shows the issue is ready. Treat local status mismatches as sync hygiene issues, not implementation blockers.
 
+For this skill, GitHub may supersede the BMAD story artifact as the execution source of truth even when that artifact exists and was the original generator. That source supersession changes what to implement, not which BMAD implementation flow to use.
+
 ## Application Repository Preflight
 
 Before resolving or implementing a GitHub story:
@@ -37,6 +39,33 @@ Before resolving or implementing a GitHub story:
 - If the active root is a specs/BMAD repository but the user references an app path, IDE tab, or repo name, check whether a sibling app repository exists under the active root's parent directory.
 - If exactly one sibling repository matches the app path or repo name, use that repository for app code, tests, GitHub templates, branch, commit, and PR work.
 - If multiple candidate repositories match, stop and ask the user for the intended app repository root.
+
+## BMAD Skill Source Resolution
+
+Keep two roots distinct for the rest of the workflow:
+
+- `implementation_root`: the doc-classifier application repository where code, tests, Git, branches, and PR work happen.
+- `bmad_skill_root`: the repository or installed skill source that provides BMAD workflow definitions, customization files, and `_bmad/scripts`.
+
+Do not assume both roots are the same repository.
+
+When post-implementation BMAD workflows are needed, resolve `bmad_skill_root` explicitly before concluding that review automation is unavailable:
+
+1. If the current workspace already contains the installed BMAD skills and `_bmad/scripts/resolve_customization.py`, use that location as `bmad_skill_root`.
+2. Otherwise, if `implementation_root` has no `_bmad/` directory, look for exactly one sibling repository that contains both:
+   - `.agents/skills/bmad-code-review/SKILL.md`
+   - `_bmad/scripts/resolve_customization.py`
+3. If exactly one candidate exists, use it as `bmad_skill_root`.
+4. If multiple plausible BMAD roots exist, stop and ask the user which one should drive the review workflow.
+5. If no BMAD root exists, continue with the base skill instructions that are available in the session and state that custom BMAD overrides could not be loaded.
+
+Critical rule: `implementation_root` remains the target under review. `bmad_skill_root` is only the source of workflow instructions, customization, and review discipline.
+
+When a delegated BMAD flow loads additional skills, helper prompts, or scripts later in its execution, keep the same split:
+
+- execution happens against `implementation_root`;
+- workflow definitions, customizations, and BMAD helper assets come from `bmad_skill_root`;
+- GitHub issue/story data remains the authoritative execution source whenever a later step tries to reload or infer scope from a local BMAD artifact.
 
 ## Issue Resolver
 
@@ -100,12 +129,17 @@ local state look cleaner.
    issue, branch, and PR before mutation.
 4. Resume the selected branch/PR, or create the suggested branch only when the
    gate proves no resumable work exists and the user authorized implementation.
-5. Inspect the affected code and nearby tests before planning edits.
-6. Implement only the issue scope, preserving existing architecture and patterns.
-7. Add or update tests that prove the AC and important edge cases.
-8. Run the smallest meaningful verification first, then broader tests when risk warrants.
-9. Compare the final diff against every AC and DoD item.
-10. Update the existing PR when one was resolved. Otherwise prepare PR-ready
+5. Choose the base BMAD execution flow:
+   - prefer `bmad-dev-story` when the GitHub issue can be mapped cleanly onto the normal story-driven execution discipline, even if the BMAD artifact is stale and is not the authoritative source anymore;
+   - use `bmad-quick-dev` mainly when there is no BMAD story artifact at all, such as non-BMAD contributions, simple out-of-band work, or small changes that should still follow BMAD engineering discipline without relying on story artifacts.
+6. After the GitHub-first resolver is complete, execute the selected base flow for implementation, testing, completion discipline, and review handoff rather than inventing a bespoke implementation flow in this skill.
+7. If the BMAD artifact and GitHub issue diverge, keep the BMAD flow structure but substitute the GitHub issue AC, DoD, and implementation notes as the authoritative execution contract.
+8. Inspect the affected code and nearby tests before planning edits.
+9. Implement only the issue scope, preserving existing architecture and patterns.
+10. Add or update tests that prove the AC and important edge cases.
+11. Run the smallest meaningful verification first, then broader tests when risk warrants.
+12. Compare the final diff against every AC and DoD item.
+13. Update the existing PR when one was resolved. Otherwise prepare PR-ready
     notes with summary, tests run, risks, and `Closes #<issue-number>`; create a
     PR only when the user's request authorizes creation.
 
@@ -137,13 +171,47 @@ Keep the `bmad-dev-story` discipline even when using the more flexible `bmad-qui
 
 ## BMAD Skill Compatibility
 
-This skill supersedes `bmad-quick-dev` and `bmad-dev-story` as the driver for GitHub story issue implementation. Use its GitHub-first resolver to reconstruct the executable spec from GitHub, BMAD Source, code, and tests.
+This skill does not replace `bmad-dev-story` or `bmad-quick-dev`. It is a GitHub-first orchestration layer that resolves the executable contract from GitHub, then hands execution to one of those standard BMAD implementation flows.
 
-Borrow `bmad-quick-dev` flexibility when the implementation requires adapting to code reality. Borrow `bmad-dev-story` discipline for sequential execution, AC verification, testing, and status clarity.
+Important distinction:
+
+- GitHub can supersede the BMAD artifact as the current source of implementation truth.
+- GitHub does not supersede the BMAD execution flow unless the user explicitly asks for a different workflow.
+- In other words: source supersession is intended; flow supersession is not.
+
+Delegation rule:
+
+- use `bmad-dev-story` when the work still fits the normal ordered story execution model, even if the linked BMAD story artifact is stale and GitHub has become the authoritative contract;
+- use `bmad-quick-dev` mainly when there is no BMAD artifact path to rely on, especially for non-BMAD contributions, simple GitHub-first work, or small changes outside the BMAD project/story pipeline;
+- do not improvise a third custom implementation flow unless the user explicitly asks for one.
+
+The job of this custom skill is limited to:
+
+- GitHub-first issue and branch/PR resolution;
+- reconciliation between GitHub contract and BMAD context;
+- replacing stale BMAD artifact content with GitHub issue truth when they differ;
+- choosing which standard BMAD implementation flow should run;
+- ensuring the selected BMAD review sub-skills are still invoked against the application repository.
 
 Never let `bmad-dev-story`, local story frontmatter, `DC-sprint-status.yaml`, or any BMAD artifact override the GitHub issue contract for AC, DoD, DoR, active status, branch, or completion. If a local BMAD artifact disagrees with GitHub, continue from GitHub and record the mismatch as a sync or documentation follow-up.
 
-Use `bmad-code-review` after implementation for a fresh acceptance-focused review. The acceptance contract for review is the GitHub issue AC and DoD, not stale local frontmatter.
+When the selected path is `bmad-dev-story`, this GitHub-first rule propagates to the entire downstream flow:
+
+- every later skill invoked by that flow must operate on `implementation_root`;
+- every later skill that needs acceptance context, task context, or completion context must prefer the GitHub issue/story over local BMAD artifact contents;
+- if a helper script, Python utility, or downstream BMAD step tries to read physical BMAD artifacts from the BMAD project for execution scope, treat those files as secondary context only unless the GitHub issue is missing the needed information;
+- do not let downstream automation silently revert from GitHub-first back to artifact-first behavior.
+
+After implementation, preserve the review chain expected by the selected BMAD base flow. Use `bmad-code-review` for the acceptance-focused review pass, and preserve any fallback or adversarial review behavior normally expected by the delegated BMAD flow. The acceptance contract for review is the GitHub issue AC and DoD, not stale local frontmatter.
+
+When invoking `bmad-code-review` or `bmad-review-adversarial-general` from this workflow:
+
+- load the skill instructions and customizations from `bmad_skill_root`;
+- review the diff, changed files, tests, and acceptance evidence from `implementation_root`;
+- keep the GitHub issue AC and DoD as the review contract;
+- do not skip review merely because `implementation_root` does not contain `_bmad/` or local BMAD customization files.
+
+If `bmad-code-review` cannot be run with the resolved BMAD source, run `bmad-review-adversarial-general` as the fallback critical pass only when that matches the delegated BMAD flow's expected fallback behavior, and report the limitation clearly.
 
 ## Sync And Traceability Rules
 
@@ -196,3 +264,7 @@ Before final response or PR creation, confirm:
   was created.
 - Any new follow-up issue was searched for first and explicitly authorized by
   the user.
+- Post-implementation review was launched from `bmad_skill_root` against
+  `implementation_root`, or a concrete limitation was reported.
+- Any delegated BMAD skills or helper scripts ran in the correct project
+  repository and preserved GitHub-first source priority throughout the flow.
