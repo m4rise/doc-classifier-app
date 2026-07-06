@@ -59,6 +59,7 @@ describe('GetDocumentUseCase', () => {
       hardDelete: jest.fn(),
       listForUser: jest.fn(),
       softDeleteForUser: jest.fn(),
+      updateClassificationForUser: jest.fn(),
     };
     const getSignedUrl: jest.MockedFunction<FileStorage['getSignedUrl']> =
       jest.fn(() => Promise.resolve(signedUrl));

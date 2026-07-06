@@ -8,6 +8,7 @@ import { AppModule } from '../../app.module';
 import { DOCUMENT_ANALYZER } from '../application/documents.tokens';
 import { DocumentAnalysisTimeoutError } from '../application/errors/document-analysis.errors';
 import { DocumentStatus } from '../../generated/prisma';
+import { DocumentClassification } from '../domain/document-classification';
 import { PrismaService } from '../../shared/infrastructure/database/prisma.service';
 import { PrismaDocumentRepository } from '../infrastructure/persistence/prisma-document.repository';
 import { LocalFileStorage } from '../infrastructure/storage/local-file-storage';
@@ -359,6 +360,108 @@ describe('DocumentsController integration', () => {
       .get(`/api/v1/documents/${documentId}`)
       .set('Authorization', `Bearer ${otherUser.accessToken}`)
       .expect(404);
+  });
+
+  it('PATCH /api/v1/documents/:id/classification updates an owned DONE document', async () => {
+    const { user, accessToken } = await registerAndLogin(
+      app,
+      `document-classification.${Date.now()}@example.com`,
+    );
+    const document = await createCompletedDocument(
+      user.id,
+      1,
+      new Date('2026-06-24T08:00:00.000Z'),
+    );
+
+    await request(app.getHttpServer())
+      .patch(`/api/v1/documents/${document.id}/classification`)
+      .set('Authorization', `Bearer ${accessToken}`)
+      .send({ classification: DocumentClassification.CONTRAT })
+      .expect(200)
+      .expect((res: HttpResponseBody) => {
+        const body = res.body as UploadDocumentResponseBody;
+        expect(body.id).toBe(document.id);
+        expect(body.status).toBe('DONE');
+        expect(body.classification).toBe(DocumentClassification.CONTRAT);
+      });
+
+    await expect(
+      prisma.processingResult.findUnique({
+        where: { documentId: document.id },
+      }),
+    ).resolves.toMatchObject({
+      classification: DocumentClassification.CONTRAT,
+    });
+  });
+
+  it.each([DocumentStatus.PENDING, DocumentStatus.PROCESSING])(
+    'PATCH /api/v1/documents/:id/classification returns 409 for %s documents',
+    async (status) => {
+      const { user, accessToken } = await registerAndLogin(
+        app,
+        `document-classification-${status.toLowerCase()}.${Date.now()}@example.com`,
+      );
+      const document = await prisma.document.create({
+        data: {
+          userId: user.id,
+          originalName: `${status.toLowerCase()}-classification.pdf`,
+          mimeType: 'application/pdf',
+          sizeBytes: 128,
+          status,
+        },
+      });
+
+      await request(app.getHttpServer())
+        .patch(`/api/v1/documents/${document.id}/classification`)
+        .set('Authorization', `Bearer ${accessToken}`)
+        .send({ classification: DocumentClassification.CONTRAT })
+        .expect(409);
+    },
+  );
+
+  it('PATCH /api/v1/documents/:id/classification returns 400 for invalid classification values', async () => {
+    const { accessToken } = await registerAndLogin(
+      app,
+      `document-classification-invalid.${Date.now()}@example.com`,
+    );
+
+    await request(app.getHttpServer())
+      .patch(
+        '/api/v1/documents/11111111-1111-4111-8111-111111111111/classification',
+      )
+      .set('Authorization', `Bearer ${accessToken}`)
+      .send({ classification: 'contract' })
+      .expect(400);
+  });
+
+  it('PATCH /api/v1/documents/:id/classification returns 404 without changing another user document', async () => {
+    const owner = await registerAndLogin(
+      app,
+      `document-classification-owner.${Date.now()}@example.com`,
+    );
+    const otherUser = await registerAndLogin(
+      app,
+      `document-classification-other.${Date.now()}@example.com`,
+    );
+    const document = await createCompletedDocument(
+      owner.user.id,
+      2,
+      new Date('2026-06-24T08:00:00.000Z'),
+    );
+
+    await request(app.getHttpServer())
+      .patch(`/api/v1/documents/${document.id}/classification`)
+      .set('Authorization', `Bearer ${otherUser.accessToken}`)
+      .send({ classification: DocumentClassification.CONTRAT })
+      .expect(404);
+
+    await expect(
+      prisma.processingResult.findUnique({
+        where: { documentId: document.id },
+      }),
+    ).resolves.toMatchObject({
+      classification: 'invoice',
+    });
   });
 
   it('DELETE /api/v1/documents/:id removes storage, DB data, and future access', async () => {

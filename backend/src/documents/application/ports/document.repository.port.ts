@@ -1,4 +1,5 @@
 import type { DocumentAnalysisResult } from './document-analyzer.port';
+import type { DocumentClassification } from '../../domain/document-classification';
 
 export interface CreatePendingDocumentInput {
   userId: string;
@@ -113,6 +114,12 @@ export abstract class DocumentRepository {
     documentId: string,
     userId: string,
   ): Promise<DocumentDetail | null>;
+
+  abstract updateClassificationForUser(
+    documentId: string,
+    userId: string,
+    classification: DocumentClassification,
+  ): Promise<DocumentDetails | null>;
 
   abstract softDeleteForUser(
     documentId: string,

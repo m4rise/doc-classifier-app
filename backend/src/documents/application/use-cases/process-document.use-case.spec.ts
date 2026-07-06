@@ -68,6 +68,7 @@ describe('ProcessDocumentUseCase', () => {
       hardDelete: jest.fn(),
       listForUser: jest.fn(),
       softDeleteForUser: jest.fn(),
+      updateClassificationForUser: jest.fn(),
     };
     const download: jest.MockedFunction<FileStorage['download']> = jest.fn(
       () => {

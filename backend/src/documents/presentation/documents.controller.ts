@@ -1,5 +1,7 @@
 import {
   BadRequestException,
+  Body,
+  ConflictException,
   Controller,
   Delete,
   Get,
@@ -8,6 +10,7 @@ import {
   NotFoundException,
   Param,
   PayloadTooLargeException,
+  Patch,
   Post,
   Query,
   Req,
@@ -28,9 +31,11 @@ import { createUploadThrottleOptions } from '../../shared/infrastructure/rate-li
 import { DeleteDocumentUseCase } from '../application/use-cases/delete-document.use-case';
 import { GetDocumentUseCase } from '../application/use-cases/get-document.use-case';
 import { ListDocumentsUseCase } from '../application/use-cases/list-documents.use-case';
+import { UpdateClassificationUseCase } from '../application/use-cases/update-classification.use-case';
 import { SynchronousDocumentProcessingWorkflow } from '../application/workflows/synchronous-document-processing.workflow';
 import { InvalidDocumentCursorError } from '../application/errors/list-documents.errors';
 import { DocumentNotFoundError } from '../domain/errors/process-document.errors';
+import { DocumentClassificationNotEditableError } from '../domain/errors/update-classification.errors';
 import {
   FileTooLargeError,
   InvalidFileTypeError,
@@ -39,6 +44,7 @@ import { DocumentDetailResponseDto } from './dto/document-detail-response.dto';
 import { DocumentResponseDto } from './dto/document-response.dto';
 import { ListDocumentsQueryDto } from './dto/list-documents-query.dto';
 import { ListDocumentsResponseDto } from './dto/list-documents-response.dto';
+import { UpdateClassificationDto } from './dto/update-classification.dto';
 
 interface UploadedMultipartFile {
   originalname: string;
@@ -56,6 +62,7 @@ export class DocumentsController {
     private readonly deleteDocumentUseCase: DeleteDocumentUseCase,
     private readonly getDocumentUseCase: GetDocumentUseCase,
     private readonly listDocumentsUseCase: ListDocumentsUseCase,
+    private readonly updateClassificationUseCase: UpdateClassificationUseCase,
     configService: ConfigService<AppConfiguration, true>,
   ) {
     this.documentListConfig = configService.getOrThrow('documents', {
@@ -116,6 +123,32 @@ export class DocumentsController {
     } catch (error) {
       if (error instanceof InvalidDocumentCursorError) {
         throw new BadRequestException(error.message);
+      }
+
+      throw error;
+    }
+  }
+
+  @Patch(':id/classification')
+  @UsePipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true }))
+  async updateClassification(
+    @Req() req: AuthenticatedRequest,
+    @Param('id') documentId: string,
+    @Body() dto: UpdateClassificationDto,
+  ): Promise<DocumentResponseDto> {
+    try {
+      return await this.updateClassificationUseCase.execute(
+        documentId,
+        req.user.userId,
+        dto.classification,
+      );
+    } catch (error) {
+      if (error instanceof DocumentNotFoundError) {
+        throw new NotFoundException(error.message);
+      }
+
+      if (error instanceof DocumentClassificationNotEditableError) {
+        throw new ConflictException(error.message);
       }
 
       throw error;

@@ -36,6 +36,7 @@ describe('ListDocumentsUseCase', () => {
       hardDelete: jest.fn(),
       listForUser,
       softDeleteForUser: jest.fn(),
+      updateClassificationForUser: jest.fn(),
     };
 
     return {
