@@ -362,6 +362,95 @@ describe('DocumentsController integration', () => {
       .expect(404);
   });
 
+  it('GET /api/v1/documents/:id/text returns owned DONE extracted text as an attachment', async () => {
+    const { user, accessToken } = await registerAndLogin(
+      app,
+      `document-export-text.${Date.now()}@example.com`,
+    );
+    const document = await createCompletedDocument(
+      user.id,
+      1,
+      new Date('2026-06-24T08:00:00.000Z'),
+    );
+
+    await request(app.getHttpServer())
+      .get(`/api/v1/documents/${document.id}/text`)
+      .set('Authorization', `Bearer ${accessToken}`)
+      .expect(200)
+      .expect('Content-Type', /text\/plain/)
+      .expect((res) => {
+        expect(res.headers['content-disposition']).toBe(
+          'attachment; filename="document-1.pdf.txt"',
+        );
+        expect(res.text).toBe('Document 1');
+      });
+  });
+
+  it.each([DocumentStatus.PENDING, DocumentStatus.FAILED])(
+    'GET /api/v1/documents/:id/text returns 409 for %s documents',
+    async (status) => {
+      const { user, accessToken } = await registerAndLogin(
+        app,
+        `document-export-text-${status.toLowerCase()}.${Date.now()}@example.com`,
+      );
+      const document = await prisma.document.create({
+        data: {
+          userId: user.id,
+          originalName: `${status.toLowerCase()}-text.pdf`,
+          mimeType: 'application/pdf',
+          sizeBytes: 128,
+          status,
+          ...(status === DocumentStatus.FAILED
+            ? {
+                processingResult: {
+                  create: {
+                    extractedText: null,
+                    classification: null,
+                    summary: null,
+                    confidenceScore: null,
+                    language: null,
+                    needsReview: false,
+                    errorMessage: 'LLM analysis timed out',
+                  },
+                },
+              }
+            : {}),
+        },
+      });
+
+      await request(app.getHttpServer())
+        .get(`/api/v1/documents/${document.id}/text`)
+        .set('Authorization', `Bearer ${accessToken}`)
+        .expect(409)
+        .expect((res: HttpResponseBody) => {
+          expect(asErrorMessageBody(res.body).message).toBe(
+            'Document not yet processed',
+          );
+        });
+    },
+  );
+
+  it('GET /api/v1/documents/:id/text returns 404 for another user document', async () => {
+    const owner = await registerAndLogin(
+      app,
+      `document-export-text-owner.${Date.now()}@example.com`,
+    );
+    const otherUser = await registerAndLogin(
+      app,
+      `document-export-text-other.${Date.now()}@example.com`,
+    );
+    const document = await createCompletedDocument(
+      owner.user.id,
+      2,
+      new Date('2026-06-24T08:00:00.000Z'),
+    );
+
+    await request(app.getHttpServer())
+      .get(`/api/v1/documents/${document.id}/text`)
+      .set('Authorization', `Bearer ${otherUser.accessToken}`)
+      .expect(404);
+  });
+
   it('PATCH /api/v1/documents/:id/classification updates an owned DONE document', async () => {
     const { user, accessToken } = await registerAndLogin(
       app,

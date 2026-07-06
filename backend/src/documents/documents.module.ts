@@ -19,6 +19,7 @@ import { DocumentRepository } from './application/ports/document.repository.port
 import { FileStorage } from './application/ports/file-storage.port';
 import { FileTypeDetector } from './application/ports/file-type-detector.port';
 import { DeleteDocumentUseCase } from './application/use-cases/delete-document.use-case';
+import { ExportTextUseCase } from './application/use-cases/export-text.use-case';
 import { GetDocumentUseCase } from './application/use-cases/get-document.use-case';
 import { ListDocumentsUseCase } from './application/use-cases/list-documents.use-case';
 import { ProcessDocumentUseCase } from './application/use-cases/process-document.use-case';
@@ -178,6 +179,12 @@ const BYTES_PER_MEGABYTE = 1024 * 1024;
         FILE_STORAGE,
         DOCUMENT_DOWNLOAD_URL_TTL_SECONDS,
       ],
+    },
+    {
+      provide: ExportTextUseCase,
+      useFactory: (documentRepository: DocumentRepository) =>
+        new ExportTextUseCase(documentRepository),
+      inject: [DOCUMENT_REPOSITORY],
     },
     {
       provide: ListDocumentsUseCase,
