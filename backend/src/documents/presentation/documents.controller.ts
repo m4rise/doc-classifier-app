@@ -14,6 +14,7 @@ import {
   Post,
   Query,
   Req,
+  Res,
   UploadedFile,
   UnsupportedMediaTypeException,
   UseGuards,
@@ -24,16 +25,19 @@ import {
 import { ConfigService } from '@nestjs/config';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { Throttle } from '@nestjs/throttler';
+import type { Response } from 'express';
 import { AppConfiguration } from '../../config/app.config';
 import type { AuthenticatedRequest } from '../../auth/presentation/authenticated-request';
 import { JwtAuthGuard } from '../../auth/infrastructure/passport/jwt-auth.guard';
 import { createUploadThrottleOptions } from '../../shared/infrastructure/rate-limiting/throttle.config';
 import { DeleteDocumentUseCase } from '../application/use-cases/delete-document.use-case';
+import { ExportTextUseCase } from '../application/use-cases/export-text.use-case';
 import { GetDocumentUseCase } from '../application/use-cases/get-document.use-case';
 import { ListDocumentsUseCase } from '../application/use-cases/list-documents.use-case';
 import { UpdateClassificationUseCase } from '../application/use-cases/update-classification.use-case';
 import { SynchronousDocumentProcessingWorkflow } from '../application/workflows/synchronous-document-processing.workflow';
 import { InvalidDocumentCursorError } from '../application/errors/list-documents.errors';
+import { DocumentTextNotProcessedError } from '../domain/errors/export-text.errors';
 import { DocumentNotFoundError } from '../domain/errors/process-document.errors';
 import { DocumentClassificationNotEditableError } from '../domain/errors/update-classification.errors';
 import {
@@ -60,6 +64,7 @@ export class DocumentsController {
   constructor(
     private readonly synchronousDocumentProcessing: SynchronousDocumentProcessingWorkflow,
     private readonly deleteDocumentUseCase: DeleteDocumentUseCase,
+    private readonly exportTextUseCase: ExportTextUseCase,
     private readonly getDocumentUseCase: GetDocumentUseCase,
     private readonly listDocumentsUseCase: ListDocumentsUseCase,
     private readonly updateClassificationUseCase: UpdateClassificationUseCase,
@@ -166,6 +171,35 @@ export class DocumentsController {
     } catch (error) {
       if (error instanceof DocumentNotFoundError) {
         throw new NotFoundException(error.message);
+      }
+
+      throw error;
+    }
+  }
+
+  @Get(':id/text')
+  async exportText(
+    @Req() req: AuthenticatedRequest,
+    @Param('id') documentId: string,
+    @Res({ passthrough: true }) response: Response,
+  ): Promise<string> {
+    try {
+      const exportedText = await this.exportTextUseCase.execute(
+        documentId,
+        req.user.userId,
+      );
+
+      response.attachment(`${exportedText.originalName}.txt`);
+      response.type('text/plain');
+
+      return exportedText.text;
+    } catch (error) {
+      if (error instanceof DocumentNotFoundError) {
+        throw new NotFoundException(error.message);
+      }
+
+      if (error instanceof DocumentTextNotProcessedError) {
+        throw new ConflictException(error.message);
       }
 
       throw error;
