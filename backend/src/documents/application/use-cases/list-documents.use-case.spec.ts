@@ -3,6 +3,7 @@ import {
   DocumentListItem,
   DocumentRepository,
 } from '../ports/document.repository.port';
+import { DocumentClassification } from '../../domain/document-classification';
 import { ListDocumentsUseCase } from './list-documents.use-case';
 
 describe('ListDocumentsUseCase', () => {
@@ -64,6 +65,118 @@ describe('ListDocumentsUseCase', () => {
       userId: 'user-1',
       limit: 2,
       cursor: undefined,
+      search: undefined,
+      classification: undefined,
+      sortBy: 'createdAt',
+      sortOrder: 'desc',
+    });
+  });
+
+  it('passes the search filter to the repository', async () => {
+    const { listForUser, useCase } = createHarness();
+    listForUser.mockResolvedValueOnce({ documents: [], total: 0 });
+
+    await useCase.execute({
+      userId: 'user-1',
+      limit: 20,
+      search: 'dupont',
+    });
+
+    expect(listForUser).toHaveBeenCalledWith({
+      userId: 'user-1',
+      limit: 20,
+      cursor: undefined,
+      search: 'dupont',
+      classification: undefined,
+      sortBy: 'createdAt',
+      sortOrder: 'desc',
+    });
+  });
+
+  it('passes the classification filter to the repository', async () => {
+    const { listForUser, useCase } = createHarness();
+    listForUser.mockResolvedValueOnce({ documents: [], total: 0 });
+
+    await useCase.execute({
+      userId: 'user-1',
+      limit: 20,
+      classification: DocumentClassification.CONTRAT,
+    });
+
+    expect(listForUser).toHaveBeenCalledWith({
+      userId: 'user-1',
+      limit: 20,
+      cursor: undefined,
+      search: undefined,
+      classification: DocumentClassification.CONTRAT,
+      sortBy: 'createdAt',
+      sortOrder: 'desc',
+    });
+  });
+
+  it('passes sort options to the repository', async () => {
+    const { listForUser, useCase } = createHarness();
+    listForUser.mockResolvedValueOnce({ documents: [], total: 0 });
+
+    await useCase.execute({
+      userId: 'user-1',
+      limit: 20,
+      sortBy: 'confidenceScore',
+      sortOrder: 'asc',
+    });
+
+    expect(listForUser).toHaveBeenCalledWith({
+      userId: 'user-1',
+      limit: 20,
+      cursor: undefined,
+      search: undefined,
+      classification: undefined,
+      sortBy: 'confidenceScore',
+      sortOrder: 'asc',
+    });
+  });
+
+  it('passes combined filters and sort options to the repository', async () => {
+    const { listForUser, useCase } = createHarness();
+    listForUser.mockResolvedValueOnce({ documents: [], total: 0 });
+
+    await useCase.execute({
+      userId: 'user-1',
+      limit: 20,
+      search: 'dupont',
+      classification: DocumentClassification.CONTRAT,
+      sortBy: 'createdAt',
+      sortOrder: 'desc',
+    });
+
+    expect(listForUser).toHaveBeenCalledWith({
+      userId: 'user-1',
+      limit: 20,
+      cursor: undefined,
+      search: 'dupont',
+      classification: DocumentClassification.CONTRAT,
+      sortBy: 'createdAt',
+      sortOrder: 'desc',
+    });
+  });
+
+  it('encodes active filters in the next cursor', async () => {
+    const { useCase } = createHarness();
+
+    const result = await useCase.execute({
+      userId: 'user-1',
+      limit: 2,
+      search: 'facture',
+      classification: DocumentClassification.FACTURE,
+    });
+
+    expect(decodeCursor(result.nextCursor)).toEqual({
+      id: secondDocument.id,
+      createdAt: secondDocument.createdAt.toISOString(),
+      sortBy: 'createdAt',
+      sortOrder: 'desc',
+      search: 'facture',
+      classification: DocumentClassification.FACTURE,
     });
   });
 
@@ -82,7 +195,120 @@ describe('ListDocumentsUseCase', () => {
         id: secondDocument.id,
         createdAt: secondDocument.createdAt,
       },
+      search: undefined,
+      classification: undefined,
+      sortBy: 'createdAt',
+      sortOrder: 'desc',
     });
+  });
+
+  it('decodes a sorted cursor and keeps the requested filter/sort context', async () => {
+    const { listForUser, useCase } = createHarness();
+    listForUser.mockResolvedValueOnce({ documents: [], total: 12 });
+    const cursor = encodePayload({
+      id: secondDocument.id,
+      createdAt: secondDocument.createdAt.toISOString(),
+      sortBy: 'confidenceScore',
+      sortOrder: 'asc',
+      sortValue: secondDocument.confidenceScore,
+      search: 'facture',
+      classification: DocumentClassification.CONTRAT,
+    });
+
+    await expect(
+      useCase.execute({
+        userId: 'owner-1',
+        limit: 5,
+        cursor,
+        search: 'facture',
+        classification: DocumentClassification.CONTRAT,
+        sortBy: 'confidenceScore',
+        sortOrder: 'asc',
+      }),
+    ).resolves.toEqual({ data: [], nextCursor: null, total: 12 });
+    expect(listForUser).toHaveBeenCalledWith({
+      userId: 'owner-1',
+      limit: 5,
+      cursor: {
+        id: secondDocument.id,
+        createdAt: secondDocument.createdAt,
+        sortBy: 'confidenceScore',
+        sortOrder: 'asc',
+        sortValue: secondDocument.confidenceScore,
+        search: 'facture',
+        classification: DocumentClassification.CONTRAT,
+      },
+      search: 'facture',
+      classification: DocumentClassification.CONTRAT,
+      sortBy: 'confidenceScore',
+      sortOrder: 'asc',
+    });
+  });
+
+  it('rejects a sorted cursor reused with a different sort', async () => {
+    const { listForUser, useCase } = createHarness();
+    const cursor = encodePayload({
+      id: secondDocument.id,
+      createdAt: secondDocument.createdAt.toISOString(),
+      sortBy: 'classification',
+      sortOrder: 'desc',
+      sortValue: secondDocument.classification,
+    });
+
+    await expect(
+      useCase.execute({
+        userId: 'owner-1',
+        limit: 5,
+        cursor,
+        sortBy: 'confidenceScore',
+        sortOrder: 'desc',
+      }),
+    ).rejects.toBeInstanceOf(InvalidDocumentCursorError);
+    expect(listForUser).not.toHaveBeenCalled();
+  });
+
+  it('rejects a createdAt cursor reused with a different sort order', async () => {
+    const { listForUser, useCase } = createHarness();
+    const cursor = encodePayload({
+      id: secondDocument.id,
+      createdAt: secondDocument.createdAt.toISOString(),
+      sortBy: 'createdAt',
+      sortOrder: 'asc',
+    });
+
+    await expect(
+      useCase.execute({
+        userId: 'owner-1',
+        limit: 5,
+        cursor,
+        sortBy: 'createdAt',
+        sortOrder: 'desc',
+      }),
+    ).rejects.toBeInstanceOf(InvalidDocumentCursorError);
+    expect(listForUser).not.toHaveBeenCalled();
+  });
+
+  it('rejects a cursor reused with a different filter context', async () => {
+    const { listForUser, useCase } = createHarness();
+    const cursor = encodePayload({
+      id: secondDocument.id,
+      createdAt: secondDocument.createdAt.toISOString(),
+      sortBy: 'createdAt',
+      sortOrder: 'desc',
+      search: 'facture',
+      classification: DocumentClassification.FACTURE,
+    });
+
+    await expect(
+      useCase.execute({
+        userId: 'owner-1',
+        limit: 5,
+        cursor,
+        search: 'dupont',
+        classification: DocumentClassification.FACTURE,
+      }),
+    ).rejects.toBeInstanceOf(InvalidDocumentCursorError);
+    expect(listForUser).not.toHaveBeenCalled();
   });
 
   it('returns no next cursor when the repository has no lookahead row', async () => {

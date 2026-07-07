@@ -260,42 +260,58 @@ export class PrismaDocumentRepository extends DocumentRepository {
   ): Promise<ListDocumentsRepositoryResult | null> {
     return this.prisma.$transaction(
       async (transaction) => {
-        const cursor = input.cursor
-          ? {
-              userId_createdAt_id: {
-                userId: input.userId,
-                createdAt: input.cursor.createdAt,
-                id: input.cursor.id,
-              },
-            }
+        const where = buildListWhere(input);
+        const activeCursor = input.cursor;
+
+        if (activeCursor && !cursorMatchesListInput(activeCursor, input)) {
+          return null;
+        }
+
+        const cursor = activeCursor
+          ? buildListCursor(input, activeCursor)
           : undefined;
 
-        if (cursor) {
+        if (activeCursor) {
           const cursorDocument = await transaction.document.findFirst({
             where: {
-              userId: input.userId,
-              createdAt: input.cursor?.createdAt,
-              id: input.cursor?.id,
-              deletedAt: null,
+              AND: [
+                where,
+                {
+                  id: activeCursor.id,
+                  createdAt: activeCursor.createdAt,
+                },
+              ],
             },
-            select: { id: true },
+            select: {
+              id: true,
+              createdAt: true,
+              processingResult: {
+                select: {
+                  classification: true,
+                  confidenceScore: true,
+                },
+              },
+            },
           });
 
-          if (!cursorDocument) {
+          if (
+            !cursorDocument ||
+            !cursorMatchesActiveSort(activeCursor, cursorDocument)
+          ) {
             return null;
           }
         }
 
         const documents = await transaction.document.findMany({
-          where: { userId: input.userId, deletedAt: null },
-          orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+          where,
+          orderBy: buildListOrderBy(input.sortBy, input.sortOrder),
           take: input.limit + 1,
           cursor,
           skip: cursor ? 1 : undefined,
           select: documentListItemSelection,
         });
         const total = await transaction.document.count({
-          where: { userId: input.userId, deletedAt: null },
+          where,
         });
 
         return {
@@ -306,4 +322,134 @@ export class PrismaDocumentRepository extends DocumentRepository {
       { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
     );
   }
+}
+
+function buildListWhere(
+  input: ListDocumentsRepositoryInput,
+): Prisma.DocumentWhereInput {
+  const and: Prisma.DocumentWhereInput[] = [
+    { userId: input.userId, deletedAt: null },
+  ];
+
+  if (input.search) {
+    and.push({
+      OR: [
+        {
+          originalName: {
+            contains: input.search,
+            mode: 'insensitive',
+          },
+        },
+        {
+          processingResult: {
+            is: {
+              extractedText: {
+                contains: input.search,
+                mode: 'insensitive',
+              },
+            },
+          },
+        },
+      ],
+    });
+  }
+
+  if (input.classification) {
+    and.push({
+      processingResult: {
+        is: {
+          classification: input.classification,
+        },
+      },
+    });
+  }
+
+  return { AND: and };
+}
+
+function buildListOrderBy(
+  sortBy: ListDocumentsRepositoryInput['sortBy'],
+  sortOrder: ListDocumentsRepositoryInput['sortOrder'],
+): Prisma.DocumentOrderByWithRelationInput[] {
+  if (sortBy === 'classification') {
+    return [
+      {
+        processingResult: {
+          classification: { sort: sortOrder, nulls: 'last' },
+        },
+      },
+      { id: sortOrder },
+    ];
+  }
+
+  if (sortBy === 'confidenceScore') {
+    return [
+      {
+        processingResult: {
+          confidenceScore: { sort: sortOrder, nulls: 'last' },
+        },
+      },
+      { id: sortOrder },
+    ];
+  }
+
+  return [{ createdAt: sortOrder }, { id: sortOrder }];
+}
+
+function buildListCursor(
+  input: ListDocumentsRepositoryInput,
+  cursor: NonNullable<ListDocumentsRepositoryInput['cursor']>,
+): Prisma.DocumentWhereUniqueInput {
+  if (input.sortBy === 'createdAt') {
+    return {
+      userId_createdAt_id: {
+        userId: input.userId,
+        createdAt: cursor.createdAt,
+        id: cursor.id,
+      },
+    };
+  }
+
+  return { id: cursor.id };
+}
+
+function cursorMatchesActiveSort(
+  cursor: NonNullable<ListDocumentsRepositoryInput['cursor']>,
+  document: {
+    createdAt: Date;
+    processingResult: {
+      classification: string | null;
+      confidenceScore: number | null;
+    } | null;
+  },
+): boolean {
+  if (document.createdAt.getTime() !== cursor.createdAt.getTime()) {
+    return false;
+  }
+
+  if (!('sortBy' in cursor) || cursor.sortBy === 'createdAt') {
+    return true;
+  }
+
+  const sortValue = document.processingResult?.[cursor.sortBy] ?? null;
+
+  return sortValue === cursor.sortValue;
+}
+
+function cursorMatchesListInput(
+  cursor: NonNullable<ListDocumentsRepositoryInput['cursor']>,
+  input: ListDocumentsRepositoryInput,
+): boolean {
+  const cursorSortBy = 'sortBy' in cursor ? cursor.sortBy : 'createdAt';
+  const cursorSortOrder = 'sortOrder' in cursor ? cursor.sortOrder : 'desc';
+  const cursorSearch = 'search' in cursor ? cursor.search : undefined;
+  const cursorClassification =
+    'classification' in cursor ? cursor.classification : undefined;
+
+  return (
+    cursorSortBy === input.sortBy &&
+    cursorSortOrder === input.sortOrder &&
+    cursorSearch === input.search &&
+    cursorClassification === input.classification
+  );
 }

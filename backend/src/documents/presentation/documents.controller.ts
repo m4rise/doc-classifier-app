@@ -124,6 +124,10 @@ export class DocumentsController {
         userId: req.user.userId,
         limit: this.resolveListLimit(query.limit),
         cursor: query.cursor,
+        search: query.search,
+        classification: query.classification,
+        sortBy: query.sortBy,
+        sortOrder: query.sortOrder,
       });
     } catch (error) {
       if (error instanceof InvalidDocumentCursorError) {
