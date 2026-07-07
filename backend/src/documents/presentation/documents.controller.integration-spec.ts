@@ -170,29 +170,42 @@ describe('DocumentsController integration', () => {
   };
   const analyze = jest.fn(() => Promise.resolve(successfulAnalysis));
 
+  interface CompletedDocumentOptions {
+    id?: string;
+    originalName?: string;
+    extractedText?: string;
+    classification?: string;
+    confidenceScore?: number;
+    needsReview?: boolean;
+  }
+
   async function createCompletedDocument(
     userId: string,
     sequence: number,
     createdAt: Date,
-    id?: string,
+    options: CompletedDocumentOptions = {},
   ) {
     return prisma.document.create({
       data: {
-        ...(id ? { id } : {}),
+        ...(options.id ? { id: options.id } : {}),
         userId,
-        originalName: `document-${sequence}.pdf`,
+        originalName: options.originalName ?? `document-${sequence}.pdf`,
         mimeType: 'application/pdf',
         sizeBytes: 100 + sequence,
         status: DocumentStatus.DONE,
         createdAt,
         processingResult: {
           create: {
-            extractedText: `Document ${sequence}`,
-            classification: sequence % 2 === 0 ? 'invoice' : 'contract',
+            extractedText: options.extractedText ?? `Document ${sequence}`,
+            classification:
+              options.classification ??
+              (sequence % 2 === 0 ? 'invoice' : 'contract'),
             summary: `Summary ${sequence}`,
-            confidenceScore: Number((0.8 + sequence / 100).toFixed(2)),
+            confidenceScore:
+              options.confidenceScore ??
+              Number((0.8 + sequence / 100).toFixed(2)),
             language: 'en',
-            needsReview: sequence % 3 === 0,
+            needsReview: options.needsReview ?? sequence % 3 === 0,
             errorMessage: null,
           },
         },
@@ -864,13 +877,13 @@ describe('DocumentsController integration', () => {
       user.id,
       1,
       tiedCreatedAt,
-      'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+      { id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' },
     );
     const higherIdDocument = await createCompletedDocument(
       user.id,
       2,
       tiedCreatedAt,
-      'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+      { id: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb' },
     );
 
     const firstResponse = await request(app.getHttpServer())
@@ -932,6 +945,224 @@ describe('DocumentsController integration', () => {
     const maximumPage = maximumResponse.body as ListDocumentsResponseBody;
     expect(maximumPage.data).toHaveLength(21);
     expect(maximumPage.nextCursor).toBeNull();
+  });
+
+  it('GET /api/v1/documents searches uploaded documents by text and original name', async () => {
+    const { accessToken } = await registerAndLogin(
+      app,
+      `document-search-upload.${Date.now()}@example.com`,
+    );
+
+    analyze
+      .mockResolvedValueOnce({
+        ...successfulAnalysis,
+        extractedText: 'Facture Dupont juillet',
+        classification: DocumentClassification.FACTURE,
+        confidenceScore: 0.91,
+      })
+      .mockResolvedValueOnce({
+        ...successfulAnalysis,
+        extractedText: 'Contrat fournisseur Martin',
+        classification: DocumentClassification.CONTRAT,
+        confidenceScore: 0.86,
+      })
+      .mockResolvedValueOnce({
+        ...successfulAnalysis,
+        extractedText: 'Releve bancaire mensuel',
+        classification: DocumentClassification.AUTRE,
+        confidenceScore: 0.72,
+      });
+
+    for (const filename of [
+      'juillet.pdf',
+      'contrat.pdf',
+      'facture-archive.pdf',
+    ]) {
+      await request(app.getHttpServer())
+        .post('/api/v1/documents/upload')
+        .set('Authorization', `Bearer ${accessToken}`)
+        .attach('file', createValidPdfBuffer(), {
+          filename,
+          contentType: 'application/pdf',
+        })
+        .expect(201);
+    }
+
+    await request(app.getHttpServer())
+      .get('/api/v1/documents')
+      .query({ search: 'facture' })
+      .set('Authorization', `Bearer ${accessToken}`)
+      .expect(200)
+      .expect((res: HttpResponseBody) => {
+        const body = res.body as ListDocumentsResponseBody;
+        expect(body.total).toBe(2);
+        expect(
+          body.data.map((document) => document.originalName).sort(),
+        ).toEqual(['facture-archive.pdf', 'juillet.pdf']);
+      });
+  });
+
+  it('filters by classification and sorts by confidence score with cursor pagination', async () => {
+    const { user, accessToken } = await registerAndLogin(
+      app,
+      `document-filter-sort.${Date.now()}@example.com`,
+    );
+    const lowConfidence = await createCompletedDocument(
+      user.id,
+      1,
+      new Date('2026-06-24T08:00:00.000Z'),
+      {
+        classification: DocumentClassification.CONTRAT,
+        confidenceScore: 0.61,
+      },
+    );
+    const mediumConfidence = await createCompletedDocument(
+      user.id,
+      2,
+      new Date('2026-06-24T09:00:00.000Z'),
+      {
+        classification: DocumentClassification.CONTRAT,
+        confidenceScore: 0.77,
+      },
+    );
+    const highConfidence = await createCompletedDocument(
+      user.id,
+      3,
+      new Date('2026-06-24T10:00:00.000Z'),
+      {
+        classification: DocumentClassification.CONTRAT,
+        confidenceScore: 0.93,
+      },
+    );
+    await createCompletedDocument(
+      user.id,
+      4,
+      new Date('2026-06-24T11:00:00.000Z'),
+      {
+        classification: DocumentClassification.FACTURE,
+        confidenceScore: 0.5,
+      },
+    );
+
+    const firstResponse = await request(app.getHttpServer())
+      .get('/api/v1/documents')
+      .query({
+        classification: 'CONTRAT',
+        sortBy: 'confidenceScore',
+        sortOrder: 'asc',
+        limit: 2,
+      })
+      .set('Authorization', `Bearer ${accessToken}`)
+      .expect(200);
+    const firstPage = firstResponse.body as ListDocumentsResponseBody;
+
+    expect(firstPage.total).toBe(3);
+    expect(firstPage.data.map((document) => document.id)).toEqual([
+      lowConfidence.id,
+      mediumConfidence.id,
+    ]);
+    expect(firstPage.nextCursor).toEqual(expect.any(String));
+
+    const secondResponse = await request(app.getHttpServer())
+      .get('/api/v1/documents')
+      .query({
+        classification: 'CONTRAT',
+        sortBy: 'confidenceScore',
+        sortOrder: 'asc',
+        limit: 2,
+        cursor: firstPage.nextCursor,
+      })
+      .set('Authorization', `Bearer ${accessToken}`)
+      .expect(200);
+    const secondPage = secondResponse.body as ListDocumentsResponseBody;
+
+    expect(secondPage.total).toBe(3);
+    expect(secondPage.data.map((document) => document.id)).toEqual([
+      highConfidence.id,
+    ]);
+    expect(secondPage.nextCursor).toBeNull();
+  });
+
+  it('combines search, classification, and createdAt sorting', async () => {
+    const { user, accessToken } = await registerAndLogin(
+      app,
+      `document-combined-list.${Date.now()}@example.com`,
+    );
+    const olderMatch = await createCompletedDocument(
+      user.id,
+      1,
+      new Date('2026-06-24T08:00:00.000Z'),
+      {
+        extractedText: 'Contrat Dupont archive',
+        classification: DocumentClassification.CONTRAT,
+      },
+    );
+    const newerMatch = await createCompletedDocument(
+      user.id,
+      2,
+      new Date('2026-06-24T10:00:00.000Z'),
+      {
+        extractedText: 'Contrat Dupont actuel',
+        classification: DocumentClassification.CONTRAT,
+      },
+    );
+    await createCompletedDocument(
+      user.id,
+      3,
+      new Date('2026-06-24T11:00:00.000Z'),
+      {
+        extractedText: 'Contrat Martin',
+        classification: DocumentClassification.CONTRAT,
+      },
+    );
+    await createCompletedDocument(
+      user.id,
+      4,
+      new Date('2026-06-24T12:00:00.000Z'),
+      {
+        extractedText: 'Facture Dupont',
+        classification: DocumentClassification.FACTURE,
+      },
+    );
+
+    const firstResponse = await request(app.getHttpServer())
+      .get('/api/v1/documents')
+      .query({
+        search: 'dupont',
+        classification: 'CONTRAT',
+        sortBy: 'createdAt',
+        sortOrder: 'desc',
+        limit: 1,
+      })
+      .set('Authorization', `Bearer ${accessToken}`)
+      .expect(200);
+    const firstPage = firstResponse.body as ListDocumentsResponseBody;
+
+    expect(firstPage.total).toBe(2);
+    expect(firstPage.data.map((document) => document.id)).toEqual([
+      newerMatch.id,
+    ]);
+    expect(firstPage.nextCursor).toEqual(expect.any(String));
+
+    const secondResponse = await request(app.getHttpServer())
+      .get('/api/v1/documents')
+      .query({
+        search: 'dupont',
+        classification: 'CONTRAT',
+        sortBy: 'createdAt',
+        sortOrder: 'desc',
+        limit: 1,
+        cursor: firstPage.nextCursor,
+      })
+      .set('Authorization', `Bearer ${accessToken}`)
+      .expect(200);
+    const secondPage = secondResponse.body as ListDocumentsResponseBody;
+
+    expect(secondPage.total).toBe(2);
+    expect(secondPage.data.map((document) => document.id)).toEqual([
+      olderMatch.id,
+    ]);
+    expect(secondPage.nextCursor).toBeNull();
   });
 
   it.each(['0', '101', '1.5', 'not-a-number'])(

@@ -63,10 +63,45 @@ export interface DocumentDetailResult extends Omit<
   downloadUrl: string;
 }
 
-export interface DocumentListCursor {
+export interface LegacyDocumentListCursor {
   id: string;
   createdAt: Date;
 }
+
+export type DocumentListSortBy =
+  | 'createdAt'
+  | 'classification'
+  | 'confidenceScore';
+
+export type DocumentListSortOrder = 'asc' | 'desc';
+
+export interface DocumentListSort {
+  sortBy: DocumentListSortBy;
+  sortOrder: DocumentListSortOrder;
+}
+
+export interface DocumentListCursorContext {
+  search?: string;
+  classification?: DocumentClassification;
+}
+
+export interface CreatedAtDocumentListCursor
+  extends LegacyDocumentListCursor, DocumentListCursorContext {
+  sortBy: 'createdAt';
+  sortOrder: DocumentListSortOrder;
+}
+
+export interface SortedDocumentListCursor
+  extends LegacyDocumentListCursor, DocumentListCursorContext {
+  sortBy: Exclude<DocumentListSortBy, 'createdAt'>;
+  sortOrder: DocumentListSortOrder;
+  sortValue: string | number | null;
+}
+
+export type DocumentListCursor =
+  | LegacyDocumentListCursor
+  | CreatedAtDocumentListCursor
+  | SortedDocumentListCursor;
 
 export interface DocumentListItem {
   id: string;
@@ -84,6 +119,10 @@ export interface ListDocumentsRepositoryInput {
   userId: string;
   limit: number;
   cursor?: DocumentListCursor;
+  search?: string;
+  classification?: DocumentClassification;
+  sortBy: DocumentListSortBy;
+  sortOrder: DocumentListSortOrder;
 }
 
 export interface ListDocumentsRepositoryResult {
@@ -129,9 +168,10 @@ export abstract class DocumentRepository {
   abstract hardDelete(documentId: string, userId: string): Promise<void>;
 
   /**
-   * Returns at most `limit + 1` owner-scoped documents for lookahead.
+   * Returns at most `limit + 1` owner-scoped, filter-scoped documents for
+   * lookahead.
    * A null result means that the supplied cursor does not belong to the user
-   * or no longer identifies an existing document.
+   * or no longer identifies an existing document in the active filter/sort set.
    */
   abstract listForUser(
     input: ListDocumentsRepositoryInput,

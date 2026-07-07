@@ -1,60 +1,75 @@
-# ADR-DATA-003 : Pagination stable des documents par curseur composite
+# ADR-DATA-003: Stable document cursor pagination
 
-## Statut
+## Status
 
 Accepted
 
-## Contexte
+## Context
 
-La liste des documents doit rester stable lorsque plusieurs documents partagent
-la même date de création, ne jamais élargir le périmètre de l'utilisateur
-authentifié et fournir un curseur opaque réutilisable par les futurs écrans.
+The document list must remain stable when multiple documents share the same
+creation date, must never expand beyond the authenticated user scope, and must
+return an opaque cursor reusable by future screens.
 
-Une pagination par simple offset se dégrade avec le volume et peut déplacer des
-éléments entre deux pages lorsqu'un document est ajouté. Un curseur limité à
-`createdAt` n'est pas unique. Un curseur limité à `id` ne décrit pas l'ordre
-métier attendu, qui place les documents les plus récents en premier.
+Offset pagination becomes more expensive with depth and can duplicate or skip
+items when documents are inserted between pages. A cursor limited to `createdAt`
+is not unique. A cursor limited to `id` does not describe the expected business
+order, which lists the newest documents first by default.
 
-## Options considérées
+Story 4.6 adds search, classification filters, and alternate sorts. Cursors
+therefore also need to protect the active sort and filter context.
 
-### Offset avec `skip` et `take`
+## Considered Options
 
-Simple à exposer, mais le coût augmente avec la profondeur et les insertions
-concurrentes peuvent provoquer des doublons ou des omissions.
+### Offset With `skip` And `take`
 
-### Curseur sur le seul identifiant
+Simple to expose, but the cost grows with page depth and concurrent inserts can
+produce duplicates or omissions.
 
-L'identifiant est unique, mais il ne suffit pas à exprimer l'ordre chronologique
-stable de la liste.
+### Cursor On Identifier Only
 
-### Curseur composite lié au propriétaire (retenu)
+The identifier is unique, but it is not enough to express the chronological list
+order.
 
-Le tri est `createdAt DESC, id DESC`. Le client reçoit un JSON Base64 contenant
-exactement `{ id, createdAt }`. Le backend complète ce payload avec le `userId`
-issu du JWT et utilise la clé Prisma composite `(userId, createdAt, id)`.
+### Owner-Bound Composite Cursor
 
-## Décision
+For the historical default sort, `createdAt DESC, id DESC`, the client receives
+a Base64 JSON payload containing exactly `{ id, createdAt }`. The backend adds
+the `userId` derived from the JWT and uses Prisma's `(userId, createdAt, id)`
+composite key.
 
-- Ajouter une contrainte unique additive sur `(userId, createdAt, id)`.
-- Utiliser le curseur Prisma composite avec `skip: 1` et un lookahead
-  `limit + 1`.
-- Retourner `nextCursor` uniquement lorsqu'une ligne supplémentaire existe.
-- Calculer `total` sur l'ensemble des documents du propriétaire, indépendamment
-  du curseur courant.
-- Refuser avec HTTP 400 tout curseur malformé, périmé ou appartenant à un autre
-  utilisateur.
-- Conserver le Base64 comme encodage opaque, sans le considérer comme un
-  mécanisme de chiffrement ou de signature. L'isolation repose sur le filtre
-  propriétaire et la clé composite reconstruite côté serveur.
+### Contextual Cursor
 
-## Conséquences
+For `classification` and `confidenceScore`, the active sort is not unique and
+can contain null values. The cursor keeps the same opaque Base64/JSON encoding,
+but adds `sortBy`, `sortOrder`, and `sortValue`. For `createdAt ASC`, or for
+any cursor generated while `search` or `classification` filters are active, the
+cursor also encodes `sortBy`, `sortOrder`, and the active filter values.
 
-- L'ordre reste déterministe lorsque deux documents ont le même `createdAt`.
-- Un curseur d'un autre utilisateur ne peut pas devenir un point de départ
-  valide pour la requête.
-- La requête effectue un comptage en plus de la lecture de page afin de respecter
-  le contrat `total`.
-- La contrainte est redondante du point de vue de l'unicité globale de `id`, mais
-  elle fournit à Prisma une identité composite explicite et indexée.
-- Les futurs tris de la Story 4.6 devront définir un curseur compatible avec leur
-  propre clé de tri et faire évoluer explicitement le contrat si nécessaire.
+## Decision
+
+- Add an additive unique constraint on `(userId, createdAt, id)`.
+- Keep the historical composite Prisma cursor for unfiltered
+  `createdAt DESC, id DESC` lists.
+- Encode `sortBy`, `sortOrder`, and active filters whenever the request differs
+  from the unfiltered default list.
+- For `classification` and `confidenceScore`, also encode `sortValue` and use
+  `id` as the unique Prisma cursor with `skip: 1` and `limit + 1` lookahead.
+- Return `nextCursor` only when an extra lookahead row exists.
+- Calculate `total` for the current owner and filter scope, independent of the
+  current cursor.
+- Reject malformed, stale, other-owner, sort-incompatible, or
+  filter-incompatible cursors with HTTP 400.
+- Keep Base64 as an opaque encoding, not as encryption or signing. Isolation
+  relies on the owner filter and server-side cursor validation.
+
+## Consequences
+
+- Ordering remains deterministic when two documents share the same `createdAt`
+  or active sort value because `id` is used as a tie-breaker.
+- A cursor from another user cannot become a valid starting point.
+- Replaying a cursor with different search/classification parameters is rejected
+  instead of silently skipping rows in the new filtered set.
+- Listing performs one count query in addition to the page read to honor the
+  `total` contract.
+- The composite constraint is redundant from the global uniqueness perspective
+  of `id`, but gives Prisma an explicit indexed composite identity.

@@ -3,6 +3,7 @@ import {
   decodeDocumentListCursor,
   encodeDocumentListCursor,
 } from './document-list-cursor.codec';
+import { DocumentClassification } from '../../domain/document-classification';
 
 describe('document list cursor codec', () => {
   const cursor = {
@@ -23,6 +24,57 @@ describe('document list cursor codec', () => {
       ).toString('base64'),
     );
     expect(decodeDocumentListCursor(encoded)).toEqual(cursor);
+  });
+
+  it('encodes the active non-default sort in the cursor', () => {
+    const encoded = encodeDocumentListCursor(
+      { ...cursor, classification: 'contrat', confidenceScore: 0.91 },
+      {
+        sortBy: 'classification',
+        sortOrder: 'asc',
+        search: 'dupont',
+        classification: DocumentClassification.CONTRAT,
+      },
+    );
+
+    expect(decodeDocumentListCursor(encoded)).toEqual({
+      ...cursor,
+      sortBy: 'classification',
+      sortOrder: 'asc',
+      sortValue: 'contrat',
+      search: 'dupont',
+      classification: DocumentClassification.CONTRAT,
+    });
+  });
+
+  it('encodes createdAt asc cursors with sort metadata', () => {
+    const encoded = encodeDocumentListCursor(cursor, {
+      sortBy: 'createdAt',
+      sortOrder: 'asc',
+    });
+
+    expect(decodeDocumentListCursor(encoded)).toEqual({
+      ...cursor,
+      sortBy: 'createdAt',
+      sortOrder: 'asc',
+    });
+  });
+
+  it('encodes default createdAt cursors with filter context when filters are active', () => {
+    const encoded = encodeDocumentListCursor(cursor, {
+      sortBy: 'createdAt',
+      sortOrder: 'desc',
+      search: 'facture',
+      classification: DocumentClassification.FACTURE,
+    });
+
+    expect(decodeDocumentListCursor(encoded)).toEqual({
+      ...cursor,
+      sortBy: 'createdAt',
+      sortOrder: 'desc',
+      search: 'facture',
+      classification: DocumentClassification.FACTURE,
+    });
   });
 
   it.each([
@@ -62,6 +114,26 @@ describe('document list cursor codec', () => {
       encodePayload({
         id: cursor.id,
         createdAt: '2026-06-24T09:00:00Z',
+      }),
+    ],
+    [
+      'sort value with mismatched sort field',
+      encodePayload({
+        id: cursor.id,
+        createdAt: cursor.createdAt.toISOString(),
+        sortBy: 'confidenceScore',
+        sortOrder: 'desc',
+        sortValue: 'contrat',
+      }),
+    ],
+    [
+      'unexpected sort value for createdAt cursor',
+      encodePayload({
+        id: cursor.id,
+        createdAt: cursor.createdAt.toISOString(),
+        sortBy: 'createdAt',
+        sortOrder: 'desc',
+        sortValue: cursor.createdAt.toISOString(),
       }),
     ],
   ])('rejects %s with the existing business error', (_label, encoded) => {
